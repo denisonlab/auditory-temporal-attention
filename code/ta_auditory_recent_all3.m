@@ -1,69 +1,43 @@
 %% Safety setup
-
-%{
-% Detach Snd from any shared PsychPortAudio handle left by a prior run.
-try
-    Snd('Close');
-catch
-end
-%}
-
-% Then close any remaining PsychPortAudio devices.
 try
     PsychPortAudio('Close');
 catch
 end
 
 sca;
-clear all;
+clear;
 commandwindow;
 
-%% PTB setup
-% Check we are running PTB-3
+%% Psychtoolbox setup
 AssertOpenGL;
-
-% Skip screen tests - ONLY for demo, not for real experiments
-%Screen('Preference', 'SkipSyncTests', 1);
 Screen('Preference', 'SkipSyncTests', 0);
 
-%% Basic info
-% Load parameters for this experiment
-p = ta_auditory_params_3;
-validExperimentModes = [0 1 2 3 4 6 7 8];
+%% Experiment configuration
 
-if ~ismember(p.staircasing, validExperimentModes)
-    error('Unsupported p.staircasing value: %d', ...
-        p.staircasing)
-end
+experiment = 3;             % Experiment 1, 2, or 3
+taskMode = 'main';           % See ta_auditory_params_all3.m for available modes
+subjectID = 'S0002';
+run = 1;
+deviceName = 'Scarlett';     % Audio device name; '' for system default
 
-%% Validate cue-display setting
+p = ta_auditory_params(experiment, taskMode, deviceName);
+
+% Validate visual cue and fixation-dimming settings.
 p.ringOrNum = lower(char(p.ringOrNum));
-
-if ~ismember(p.ringOrNum, {'ring','number'})
-    error(['p.ringOrNum must be either ''ring'' or ''number''. ' ...
-        'Current value: %s'], p.ringOrNum)
-end
-
-%% Validate fixation-dimming setting
 p.grayWhen = lower(char(p.grayWhen));
 
-if ~ismember(p.grayWhen, {'none','delay','response'})
-    error(['p.grayWhen must be ''none'', ''delay'', or ''response''. ' ...
-        'Current value: %s'], p.grayWhen)
-end
+assert(ismember(p.ringOrNum, {'ring','number'}), ...
+    'Invalid cue-display setting.');
 
-%% Name the subject
-%subjectID = 'PilotJW_VisualBlips'; %'E2_S0002_Stair3'; %'E2_S0070'; %'E2_S0070_Stair2'; %'E2_S0096_Stair2'; % 'S0007Newsession'; %'S0052Newsession';
-%subjectID='test_mle';
-subjectID='S0149';
-run = 6; %7; %1; %6; %8; %2; %6;
-%% ^^^^^ for collaborating colleagues -- all you have to do is increase run by one and run the code! - JW
+assert(ismember(p.grayWhen, {'none','delay','response'}), ...
+    'Invalid fixation-dimming setting.');
+
 %% Data organization and filenames
 
 % Generate one timestamp for both the MAT and EDF files
 sessionTime = now;
 
-dataRoot = 'data_e3';
+dataRoot = sprintf('data_e%d', p.experiment);
 dataDir = fullfile(dataRoot, subjectID);
 expName = 'ta-auditory';
 
@@ -140,48 +114,31 @@ if p.eyetracking && exist(eyeDataFile, 'file')
     error('EDF data file already exists: %s', eyeDataFile)
 end
 
-
 %% Initialize experiment output
 expt = struct;
 
-if p.staircasing==1 %perform staircasing
-        
-        %remember we are doing 2 staircases at the same time - one starting easy,
-        %one starting difficult. hoping they converge!
-        stairIdx_s1 = numel(p.stairs); % last step, easiest
-        stairIdx_s2 = 1; % first step, most difficult
-        
-        %track last few for updateStaircase.m
-        lastFewAcc_s1 = [];
-        lastFewAcc_s2 = [];
-        
-        %track trial counts for each staircase
-        % nTrials_s1=p.staircaseTrials;
-        % nTrials_s2=p.staircaseTrials;
-        
-        %define empty vars to store all staircasing tilts
-        tiltVals_s1=[];
-        tiltVals_s2=[];
-        
-        completedStairTrials_s1 = 0;
-        completedStairTrials_s2 = 0;
+if p.staircasing == 1
+    % Initialize two interleaved staircases at opposite difficulty levels.
+    stairIdx_s1 = numel(p.stairs); % Easiest
+    stairIdx_s2 = 1;             % Most difficult
+
+    % Recent responses for updateStaircase.m.
+    lastFewAcc_s1 = [];
+    lastFewAcc_s2 = [];
+
+    % Store presented sweep slopes and completed trial counts.
+    tiltVals_s1 = [];
+    tiltVals_s2 = [];
+
+    completedStairTrials_s1 = 0;
+    completedStairTrials_s2 = 0;
 end
 
-%% %%%% Setup: window, sound, and keyboard %%%%
-
-%% Window
-% Here we open a PTB window and see how to get several properties of the
-% window.
-
-%% Setting up the window ...
+%% Window setup
 % Pick the screen on which to display the window
 screenNumber = max(Screen('Screens'));
-
 % Open a PTB window
 [window, rect] = Screen('OpenWindow', screenNumber); % defaults to full screen
-%[window, rect] = Screen('OpenWindow', screenNumber, [], [0 0 960 540]);
-
-%% Getting many useful properties of the window ...
 % Get x and y coordinates for the center of the window
 [cx, cy] = RectCenter(rect);
 
@@ -197,9 +154,6 @@ InitializePsychSound(1);
 reqlatencyclass = 1;
 
 pahandle = PsychPortAudio('Open', p.deviceNum, [], reqlatencyclass, p.Fs, 2);
-
-% Allow Snd, Beeper, and EyeLink calibration sounds to share this handle
-%Snd('Open', pahandle);
 
 %% EyeLink setup
 if p.eyetracking
@@ -217,6 +171,7 @@ else
     eyeFile = '';
 end
 
+%% Window properties
 % Get the color code for white
 white = WhiteIndex(window);  
 
@@ -226,77 +181,38 @@ white = WhiteIndex(window);
 % Get refresh rate
 flipInterval = Screen('GetFlipInterval', window); % frame duration (s)
 
-% We will request the screen to flip half a refresh (the "slack" time) before we 
+% Request the screen to flip half a refresh (the "slack" time) before we 
 % actually want the screen to change. This helps to avoid late screen
 % flips. So let's define this "slack" variable for convenience.
 slack = flipInterval/2;
-
-%{
-%% Sound
-
-% Nonfunctional on Windows
-
-% Initialize the sound driver
-%set up audio handle. make sure anything open is closed and open new ones
-PsychPortAudio('Close');
-
-InitializePsychSound(1); % 1 for precise timing
-
-% Open audio device for low-latency output
-reqlatencyclass = 1; % Level 2 means: Take full control over the audio device, even if this causes other sound applications to fail or shutdown.
-%pahandle = PsychPortAudio('Open', [], [], reqlatencyclass, p.Fs, 1); % 1 = single-channel
-%% write script to mitigate this, artifical deadline
-%pahandle = PsychPortAudio('Open', 8, [], reqlatencyclass, p.Fs, 1); % 1 = single-channel
-
-
-%pahandle = PsychPortAudio('Open', p.deviceNum, [], reqlatencyclass, p.Fs, 1); % 1 = single-channel
-
-pahandle = PsychPortAudio('Open', p.deviceNum, [], reqlatencyclass, p.Fs, 2);
-
-%pamaster = PsychPortAudio('Open', p.deviceNum, [], reqlatencyclass, p.Fs, 2); % 1 = single-channel
-%pahandle = PsychPortAudio('OpenSlave', pamaster [, mode][, channels][, selectchannels]);
-
-
-%pahandle = PsychPortAudio('Open', 0)
-%{
-% From MLE ta-fmri
-%set up audio handle. make sure anything open is closed and open new ones
-PsychPortAudio('Close');
-
-pahandle = PsychPortAudio('Open', [], 1, 1, p.Fs, 2);
-Snd('Open', pahandle); %nec for eyetracker
-%}
-%}
 
 %% Keyboard
 % Check all "devices" (keyboards, mice) for response input
 devNum = -1;
 
 %% Calculate stimulus dimensions (px) and position
-p.screenWidthCm = Screen('DisplaySize', screenNumber)/10;
+% Detect physical screen width if not manually specified.
+if isempty(p.screenWidthCm)
+    p.screenWidthCm = Screen('DisplaySize', screenNumber)/10;
+end
 pixelsPerDegree = ang2pix(1, p.screenWidthCm, screenWidthPx, p.viewDistCm);
 
 fixSize = p.fixSize*pixelsPerDegree;
 outerRingSize = p.outerRingSize*pixelsPerDegree;
 innerRingSize = p.innerRingSize*pixelsPerDegree;
 eyetrackSize = (p.eyetrackSize/2) * pixelsPerDegree;
-fixBreakTextOffsetPx = ...
-    p.fixBreakTextOffset * pixelsPerDegree;
+fixBreakTextOffsetPx = p.fixBreakTextOffset * pixelsPerDegree;
 
-%% Specify how many conditions
+%% Main experiment trial generation
 
 if p.staircasing == 0
-    %simple trial conditions matrix
-    responseCues = [1 2]; %which target is responded to, AKA targets
-    cueValidities = [1 1 1 -1 0]; % 60 valid, 20 invalid, 20 neutral
-    % 5 logarithmically-spaced target axis frequencies in a conservative
-    % "safe" range, starting with 800 and ending with 2400 Hz
-    targetAxes = logspace(log10(800), log10(2400), 5);
-        targetAxes = logspace(log10(targetAxes(2)), log10(targetAxes(4)), 5)
-    targetAxes = logspace(log10(targetAxes(2)), log10(targetAxes(4)), 2)
-    sweepDirs = {'up','down'};
-    % sweepTilts = targetAxes*0.016; % change to proportion? .125
-        % Find the most recently saved staircase session
+    % Define experimental conditions.
+    responseCues = p.responseCues;
+    cueValidities = p.mainCueValidities;
+    targetAxes = p.targetAxes;
+    sweepDirs = p.sweepDirs;
+
+    % find the most recently saved staircase session
     staircaseDir = fullfile(dataDir, 'staircasing');
     
     staircaseFiles = dir(fullfile(staircaseDir, sprintf( ...
@@ -321,54 +237,46 @@ if p.staircasing == 0
     nTargetAxes = numel(targetAxes);
     nSweepDirs = numel(sweepDirs);
     
-    %generate all condition combinations
+    %generate all factorial condition combinations
     trials = fullfact([nResponseCues nCueValidities nTargetAxes nTargetAxes nSweepDirs nSweepDirs]);
-    trials = vertcat(trials, trials, trials)
+    trials = repmat(trials, p.mainConditionRepeats, 1);
     nTrials = p.experimentTrials;
-    %nTrials = 10;
-    
-    %{
-     %generate random trial order
-        trialOrder = randperm(size(trials,1));
-        trialOrder = trialOrder(1:nTrials);
-        % 1000 different permutations, try them over 1-2 sessions
-    %}
 
-    % if new subject (run = 1), generate random trial order and save
-    trialOrderFile = fullfile( ...
-    dataDir, 'main', sprintf('%s_trialOrder.mat', subjectID));
+    % Generate and save the complete trial order on the first run.
+    trialOrderFile = fullfile(dataDir, 'main', ...
+        sprintf('%s_trialOrder.mat', subjectID));
+
     if run == 1
-        %trialOrder = randperm(size(trials,1));
-        trialOrderSession1 = randperm(size(trials,1));
-        trialOrderSession2 = randperm(size(trials,1));
-        trialOrder = horzcat(trialOrderSession1, trialOrderSession2);
+        trialOrder = [];
+
+        for iSession = 1:p.mainSessionPermutations
+            trialOrder = [trialOrder, randperm(size(trials,1))];
+        end
+
         existingTrialOrderFile = dir(trialOrderFile);
-        if ~isempty(existingTrialOrderFile) && ~strcmp(subjectID, 'test') && ~strcmp(subjectID, 'testy')
-            error('trial order file already exists!')
+        if ~isempty(existingTrialOrderFile) && ...
+                ~strcmp(subjectID, 'test') && ~strcmp(subjectID, 'testy')
+            error('Trial order file already exists!')
         else
-           save(trialOrderFile, "trialOrder")
+            save(trialOrderFile, "trialOrder")
         end
     end
-    % 1000 different permutations, try them over 5 sessions of 200 blocks
-    load(trialOrderFile);
-    trialNumberBegins = (run*nTrials) - nTrials + 1;
-    trialNumberEnds = trialNumberBegins + nTrials - 1;
+
+    % Load the saved trial order and select trials for the current run.
+    load(trialOrderFile, 'trialOrder');
+    trialNumberBegins = (run-1)*nTrials + 1;
+    trialNumberEnds = run*nTrials;
     trialOrder = trialOrder(trialNumberBegins:trialNumberEnds);
 end
 
 %% Staircasing
-%% define trials
 if p.staircasing == 1
-        
-    responseCues = [1 2]; %which target is responded to, AKA targets
-    cueValidities = [0]; % all neutral
-    % 5 logarithmically-spaced target axis frequencies in a conservative
-    % "safe" range, starting with 800 and ending with 2400 Hz
-    targetAxes = logspace(log10(800), log10(2400), 5);
-       targetAxes = logspace(log10(targetAxes(2)), log10(targetAxes(4)), 5)
-    targetAxes = logspace(log10(targetAxes(2)), log10(targetAxes(4)), 2)
-    sweepDirs = {'up','down'};
-    sweepTilts = targetAxes*0.016; % change to proportion? .125
+    % Define staircase conditions (neutral precues only).
+    responseCues = p.responseCues;
+    cueValidities = 0;
+    targetAxes = p.targetAxes;
+    sweepDirs = p.sweepDirs;
+    sweepTilts = targetAxes*p.staircaseInitialSlope;
     
     % conditions / factors - we want them counterbalanced AKA all combinations of all
     % things, with equal amounts of each combination (pseudorandom)
@@ -378,99 +286,86 @@ if p.staircasing == 1
     nSweepDirs = numel(sweepDirs);
     
     % generate all condition combinations
-    trials_stair = fullfact([nResponseCues nCueValidities nTargetAxes nTargetAxes nSweepDirs nSweepDirs]);
-    trials_stair = vertcat(trials_stair, trials_stair, trials_stair, trials_stair, trials_stair)
+    trials_stair = fullfact([nResponseCues nCueValidities ...
+        nTargetAxes nTargetAxes nSweepDirs nSweepDirs]);
+    
     nTrials_stair = p.staircaseTrials;
+    trials_stair = repmat(trials_stair, ...
+        ceil(nTrials_stair/size(trials_stair,1)), 1);
     
     % generate random trial order
     trialOrder_stair = randperm(size(trials_stair,1));
     trialOrder_stair = trialOrder_stair(1:nTrials_stair);
-%    Unable to perform assignment because dot indexing is not supported for variables of this type.
     currentStaircase = 1;
-    % make sure that there's enough of each axis... let's try this for now
     
     nTrials = nTrials_stair;
     trialOrder = trialOrder_stair;
     trials = trials_stair;
 end
 
+%% Single-target demonstration
 if p.staircasing == 2
-    % for the Psychometric Function Self-Piloting JW:
-    responseCues = [1]; % cue only the one target T1
-    cueValidities = [0 0]; % all neutral cues
-    targetAxes = logspace(log10(800), log10(2400), 5);
-        targetAxes = logspace(log10(targetAxes(2)), log10(targetAxes(4)), 5)
-   targetAxes = logspace(log10(targetAxes(2)), log10(targetAxes(4)), 2)
-    sweepDirs = {'up','down'};
-    sweepTilts = [0.330, 0.230];
-    
-    % conditions / factors - we want them counterbalanced AKA all combinations of all
-    % things, with equal amounts of each combination (pseudorandom)
+    % Present individual sweeps at two difficulty levels.
+    responseCues = 1;
+    cueValidities = [0 0]; % Neutral cues, two repetitions
+    targetAxes = p.targetAxes;
+    sweepDirs = p.sweepDirs;
+    sweepTilts = p.demoSlopes;
+
     nResponseCues = numel(responseCues);
     nCueValidities = numel(cueValidities);
     nTargetAxes = numel(targetAxes);
     nSweepDirs = numel(sweepDirs);
-    %% count the sweepTilts in the trial sequence
+    % count the sweepTilts in the trial sequence
     nSweepTilts = numel(sweepTilts);
     
     trials = fullfact([nResponseCues nCueValidities nTargetAxes nSweepDirs nSweepTilts]);
     sweepTiltsPractice = vertcat(sweepTilts(1)*targetAxes, sweepTilts(2)*targetAxes);
 
-    nTrials = length(trials);
-    % Randomly assort the first half of trials with the easier sweepTilt,
-    % then the second half afterward with the harder sweepTilt
-    trialOrder = horzcat(randperm((size(trials,1))/2), (randperm((size(trials,1))/2) + 20));
+    nTrials = size(trials,1);
+
+    % Randomize easier trials first, followed by harder trials.
+    halfTrials = nTrials/2;
+    trialOrder = [randperm(halfTrials), ...
+                  randperm(halfTrials) + halfTrials];
 end
 
-% Slowed down, neutral-only trials
+%% Neutral practice (slow or full-speed)
 if p.staircasing == 3 || p.staircasing == 4
-    responseCues = [1 2]; %which target is responded to, AKA targets
-    cueValidities = [0]; % all neutral
-    % 5 logarithmically-spaced target axis frequencies in a conservative
-    % "safe" range, starting with 800 and ending with 2400 Hz
-    targetAxes = logspace(log10(800), log10(2400), 5);
-    targetAxes = logspace(log10(targetAxes(2)), log10(targetAxes(4)), 5)
-    targetAxes = logspace(log10(targetAxes(2)), log10(targetAxes(4)), 2)
-    sweepDirs = {'up','down'};
-    % sweepTilts = targetAxes*0.016; % change to proportion? .125
-    sweepTilts = targetAxes*0.350; %0.600;%0.300; 
-    %% maybe 330? ^
-    
-    % conditions / factors - we want them counterbalanced AKA all combinations of all
-    % things, with equal amounts of each combination (pseudorandom)
+    % Present easy sweeps with neutral precues.
+    responseCues = p.responseCues;
+    cueValidities = 0;
+    targetAxes = p.targetAxes;
+    sweepDirs = p.sweepDirs;
+    sweepTilts = targetAxes*p.practiceEasySlope;
+
     nResponseCues = numel(responseCues);
     nCueValidities = numel(cueValidities);
     nTargetAxes = numel(targetAxes);
     nSweepDirs = numel(sweepDirs);
-    
-    %generate all condition combinations
-    trials = fullfact([nResponseCues nCueValidities nTargetAxes nTargetAxes nSweepDirs nSweepDirs]);
+
+    trials = fullfact([nResponseCues nCueValidities ...
+        nTargetAxes nTargetAxes nSweepDirs nSweepDirs]);
+
     nTrials = p.practiceTrials;
 
-    %trial Order
-    trialOrder = randperm(size(trials,1));
+    trials = repmat(trials, ceil(nTrials/size(trials,1)), 1);
 
-    %% testing longer SOA
-    if p.staircasing == 3
-    p.SOADur = 1.000;
-    end
+    trialOrder = randperm(size(trials,1));
+    trialOrder = trialOrder(1:nTrials);
 end
 
-% Practice with staircased threshold
+%% Practice with staircased threshold
 if p.staircasing == 6 || p.staircasing == 7
-    responseCues = [1 2]; %which target is responded to, AKA targets
+    responseCues = p.responseCues;
+    targetAxes = p.targetAxes;
+    sweepDirs = p.sweepDirs;
+
     if p.staircasing == 6
-        cueValidities = [1]; % all valid
+        cueValidities = 1; % All valid
+    else
+        cueValidities = p.mainCueValidities;
     end
-    if p.staircasing == 7
-        cueValidities = [1 1 1 -1 0]; % 60 valid, 20 invalid, 20 neutral
-    end
-    % 5 logarithmically-spaced target axis frequencies in a conservative
-    % "safe" range, starting with 800 and ending with 2400 Hz
-    targetAxes = logspace(log10(800), log10(2400), 5);
-    targetAxes = logspace(log10(targetAxes(2)), log10(targetAxes(4)), 5)
-   targetAxes = logspace(log10(targetAxes(2)), log10(targetAxes(4)), 2)
-    sweepDirs = {'up','down'};
     
     % Find the most recently saved staircase session
     staircaseDir = fullfile(dataDir, 'staircasing');
@@ -496,23 +391,25 @@ if p.staircasing == 6 || p.staircasing == 7
     nCueValidities = numel(cueValidities);
     nTargetAxes = numel(targetAxes);
     nSweepDirs = numel(sweepDirs);
-    
-    %generate all condition combinations
-    trials = fullfact([nResponseCues nCueValidities nTargetAxes nTargetAxes nSweepDirs nSweepDirs]);
+
+    trials = fullfact([nResponseCues nCueValidities ...
+        nTargetAxes nTargetAxes nSweepDirs nSweepDirs]);
+
     nTrials = p.practiceTrials;
 
-    %trial Order
+    trials = repmat(trials, ceil(nTrials/size(trials,1)), 1);
+
     trialOrder = randperm(size(trials,1));
     trialOrder = trialOrder(1:nTrials);
 end
 
-
+%% Psychometric function self pilot j.w.
 if p.staircasing == 8
-    % for the Psychometric Function Self-Piloting JW:
-    responseCues = [1]; % cue only the one target T1
-    cueValidities = [0 0 0]; % all neutral cues
-    targetAxes = logspace(log10(800), log10(2400), 5);
-    sweepDirs = {'up','down'};
+    % Single-target trials at a fixed sweep slope.
+    responseCues = 1;
+    cueValidities = [0 0 0]; % Neutral cues, three repetitions
+    targetAxes = p.psychometricAxes;
+    sweepDirs = p.sweepDirs;
     sweepTilts = targetAxes*p.psychometricSlope;
     
     % conditions / factors - we want them counterbalanced AKA all combinations of all
@@ -523,8 +420,8 @@ if p.staircasing == 8
     nSweepDirs = numel(sweepDirs);
     
     trials = fullfact([nResponseCues nCueValidities nTargetAxes nSweepDirs]);
-    trials = vertcat(trials, trials, trials, trials, trials); % 30 x 5 = 150
-    nTrials = length(trials);
+    trials = repmat(trials, 5, 1);
+    nTrials = size(trials,1);
 
     %trial Order
     trialOrder = randperm(size(trials,1));
@@ -565,9 +462,9 @@ attendCueIdx = strcmp(trials_headers,'attendCue');
 responseKeyIdx = strcmp(trials_headers,'responseKey');
 responseDirIdx = strcmp(trials_headers,'responseDir');
 % confidenceLevel:
-% 1 = high confidence
-% 0 = low confidence
-% NaN = no valid response, such as an aborted presentation
+% 1 = high confidence (Experiment 3)
+% 0 = low confidence (Experiment 3)
+% NaN = confidence not collected or no valid response
 confidenceLevelIdx = strcmp(trials_headers,'confidenceLevel');
 correctIdx = strcmp(trials_headers,'correct');
 rtIdx = strcmp(trials_headers,'rt');
@@ -613,69 +510,50 @@ trialTemplate(:,originalTrialIdx) = (1:size(trials,1))';
 trialResults = trialTemplate(trialOrder,:);
 
 
-%% Determine the instructions, based on whichExperiment
+%% Determine mode-specific instructions
 if p.staircasing == 0
-    instructions = 'This is the main experiment\n\n';
+    instructions = 'This is the main experiment.';
+
 elseif p.staircasing == 1
-    instructions = 'This is the staircasing\n\n';
+    instructions = 'This is the staircasing session.';
+
 elseif p.staircasing == 2
-    instructions = 'You should not be seeing this Message. Juneau messed up! Ask Juneau to restart the code.';
+    instructions = ['This is a practice session.\n\n' ...
+        'You will practice identifying the direction of individual tones.'];
+
 elseif p.staircasing == 3
-    instructions = 'This is a practice session\n\nThe events are slowed down to gradually introduce you to the procedure!';
+    instructions = ['This is a practice session.\n\n' ...
+        'The events are slowed down to gradually introduce you to the procedure!'];
+
 elseif p.staircasing == 4
-    instructions = 'This is a practice session\n\nThe events occur in real-time to introduce you to the timing of the procedure!';
-elseif p.staircasing == 5
-    instructions = 'You should not be seeing this Message. Juneau messed up! Ask Juneau to restart the code.';
+    instructions = ['This is a practice session.\n\n' ...
+        'The events occur in real-time to introduce you to the timing of the procedure!'];
+
 elseif p.staircasing == 6
-    instructions = 'This is a practice session\n\nBefore the tones happen, you will have a cue\n\nIf the inner ring lights up, pay close attention to the first tone\n\nIf the outer ring lights up, pay close attention to the second tone';
+    instructions = ['This is a practice session.\n\n' ...
+        'The cue before the tones will always indicate which tone you will report.'];
+
 elseif p.staircasing == 7
-    instructions = 'This is a practice session\n\nBefore the tones happen, you will have a cue\n\nHOWEVER, the cue might not always match the requested response\n\nIf the inner ring lights up, pay close attention to the first tone\n\nIf the outer ring lights up, pay close attention to the second tone\n\nIf both rings light up, pay close attention to both tones';
+    instructions = ['This is a practice session.\n\n' ...
+        'The cue before the tones might not always match the requested response.'];
+
 elseif p.staircasing == 8
-    instructions = 'This is the psychometric function. You should not be seeing this Message. Juneau messed up! Ask Juneau to restart the code.';
+    instructions = 'This is the psychometric function session.';
 end
 
 %% Show instruction screen and wait for a button press
 Screen('FillRect', window, white*p.backgroundColor);
-%instructionsFull = sprintf('%s\n\nThere will be two tones followed by a white ring. Your goal is to determine whether one of the tones sweeps up (press 1), or sweeps down (press 2)\n\nIf the inner white ring lights up, respond to the first tone.\n\nIf the outer white ring lights up, respond to the second tone.\n\nYou will always get feedback after each sequence of events.\n\nFeel free to ask any questions now, or press any button to continue to the task!', instructions);
-%{
-instructionsFull = sprintf(['%s\n\nThere will be two tones followed by a white ring. Your goal is to report whether the cued tone swept up or swept down.\n\n' ...
-    'Use 1, 2, or 3 if the tone swept up.\n' ...
-    'Use 8, 9, or 0 if the tone swept down.\n\n' ...
-    '1 or 0 = I heard the slope.\n' ...
-    '2 or 9 = I heard the sound, but not the slope.\n' ...
-    '3 or 8 = I did not hear the sound.\n\n' ...
-    'If the inner white ring lights up, respond to the first tone.\n\n' ...
-    'If the outer white ring lights up, respond to the second tone.\n\n' ...
-    'You will always get feedback after each sequence of events.\n\n' ...
-    'Feel free to ask any questions now, or press any button to continue to the task!'], instructions);
-
-instructionsFull = sprintf([ ...
-    '%s\n\n' ...
-    'There will be two tones.\n\n' ...
-    'Before the tones, a number will appear at fixation:\n' ...
-    '1 means pay attention to the first tone.\n' ...
-    '2 means pay attention to the second tone.\n' ...
-    '12 means pay attention to both tones.\n\n' ...
-    'After the tones, a 1 or 2 will appear at fixation. ' ...
-    'This tells you which tone to report.\n\n' ...
-    'Use 1, 2, or 3 if the requested tone swept up.\n' ...
-    'Use 8, 9, or 0 if the requested tone swept down.\n\n' ...
-    '1 or 0 = I heard the slope.\n' ...
-    '2 or 9 = I heard the sound, but not the slope.\n' ...
-    '3 or 8 = I did not hear the sound.\n\n' ...
-    'You will receive feedback after each trial.\n\n' ...
-    'Feel free to ask any questions now, or press any key ' ...
-    'to continue to the task!'], ...
-    instructions);
-%}
 
 %% Cue-specific instructions
-if strcmp(p.ringOrNum, 'ring')
+if p.staircasing == 2 || p.staircasing == 8
+    cueInstructions = 'Report the direction of the tone you hear.';
+
+elseif strcmp(p.ringOrNum, 'ring')
     cueInstructions = [ ...
         'Before the tones:\n' ...
         'The inner ring means pay attention to the first tone.\n' ...
         'The outer ring means pay attention to the second tone.\n' ...
-        'Both rings means pay attention to both tones.\n\n' ...
+        'Both rings mean pay attention to both tones.\n\n' ...
         'After the tones:\n' ...
         'The inner ring means report the first tone.\n' ...
         'The outer ring means report the second tone.'];
@@ -691,200 +569,132 @@ elseif strcmp(p.ringOrNum, 'number')
         '2 means report the second tone.'];
 end
 
+%% Response-specific instructions
+if p.collectConfidence
+    responseInstructions = [ ...
+        'Use 1 or 2 if the tone swept up.\n' ...
+        'Use 9 or 0 if the tone swept down.\n\n' ...
+        '1 or 0 = high confidence.\n' ...
+        '2 or 9 = low confidence.'];
+else
+    responseInstructions = [ ...
+        'Press 1 if the tone swept up.\n' ...
+        'Press 2 if the tone swept down.'];
+end
+
+%% Response-timing instructions
+if strcmp(p.grayWhen, 'response')
+    timingInstructions = ...
+        'Wait until the central fixation dot turns gray before responding.';
+else
+    timingInstructions = ...
+        'Respond after the response cue.';
+end
+
+%% Combine instructions
+if p.staircasing == 2 || p.staircasing == 8
+    taskInstructions = ['There will be one tone. Your goal is to report ' ...
+        'whether the tone swept up or swept down.'];
+else
+    taskInstructions = ['There will be two tones. Your goal is to report ' ...
+        'whether the requested tone swept up or swept down.'];
+end
+
 instructionsFull = sprintf([ ...
     '%s\n\n' ...
-    'There will be two tones. Your goal is to report whether the ' ...
-    'requested tone swept up or swept down.\n\n' ...
     '%s\n\n' ...
-    'Use 1 or 2 if the tone swept up.\n' ...
-    'Use 9 or 0 if the tone swept down.\n\n' ...
-    '1 or 0 = high confidence.\n' ...
-    '2 or 9 = low confidence.\n\n' ...
+    '%s\n\n' ...
+    '%s\n\n' ...
+    '%s\n\n' ...
     'You will always receive feedback after each trial.\n\n' ...
     'Feel free to ask any questions now, or press any key ' ...
     'to continue to the task!'], ...
-    instructions, cueInstructions);
+    sprintf(instructions), ...
+    taskInstructions, ...
+    sprintf(cueInstructions), ...
+    sprintf(responseInstructions), ...
+    timingInstructions);
+
 DrawFormattedText(window, instructionsFull, 'center', 'center', [1 1 1]*white);
 Screen('Flip', window); %command to change what's on the screen. we're drawing on a behind (hidden) window, and at the moment we screenflip, we flip that window to the front position
 KbWait(devNum);  
 timeStart = GetSecs;
 
-%% Testing DrawFixation
+%% Fixation and visual cue setup
+
 if strcmp(p.ringOrNum, 'ring')
-    graydark  = [0.4,0.4,0.4]*white;
+    graydark = [0.4, 0.4, 0.4]*white;
 
 elseif strcmp(p.ringOrNum, 'number')
-    graydark  = [0.5,0.5,0.5]*white;
+    graydark = [0.5, 0.5, 0.5]*white;
 end
+
 graylight = [1, 1, 1]*white;
 grayDelay = [0.4, 0.4, 0.4]*white;
-    % colorFixation = [graylight; graylight; graylight];
+
 colorFixation = [graydark; graydark; graylight];
-% Dim-center version of the ordinary fixation
+
+% Dim-center version of the ordinary fixation.
 colorDimFixation = colorFixation;
 colorDimFixation(3,:) = grayDelay;
-sizeFixation = [outerRingSize; innerRingSize; fixSize]; % experiment with center fixation dot only
+
+% Fixation geometry.
+sizeFixation = [outerRingSize; innerRingSize; fixSize];
 sizeLength = sizeFixation(3)/3;
 
+%% Number cue sizing
 % Number displayed inside fixation cues
 % Scale "2" and "12" so their estimated illuminated areas match "1"
 if strcmp(p.ringOrNum, 'number')
 
+    % Scale "2" and "12" to approximately match the
+    % illuminated area of "1".
     baseNumberTextSize = round(fixSize * 0.70);
 
-    numberPixelCounts = [43, 57, 100];  % Original "1", "2", "12"
+    numberPixelCounts = [43, 57, 100];
     numberSizeScale = sqrt(numberPixelCounts(1) ./ numberPixelCounts);
 
-    % Index 1 = "1", index 2 = "2", index 3 = "12"
+    % Index 1 = "1", index 2 = "2", index 3 = "12".
     numberTextSizes = round(baseNumberTextSize .* numberSizeScale);
-
-
-    %% TEST THE ACTUAL ILLUMINATED PIXELS AT THE NEW SIZES
-
-    cueStrings = {'1', '2', '12'};
-
-    measureRect = [0 0 400 200];
-
-    measureWindow = Screen('OpenOffscreenWindow', ...
-        window, graydark, measureRect);
-
-    % Match the font and style used by the experiment window
-    Screen('TextFont', measureWindow, Screen('TextFont', window));
-    Screen('TextStyle', measureWindow, Screen('TextStyle', window));
-
-    for iCue = 1:numel(cueStrings)
-
-        % Use the newly calculated size for this cue
-        Screen('TextSize', measureWindow, numberTextSizes(iCue));
-
-        % Start with a clean background
-        Screen('FillRect', measureWindow, graydark);
-        backgroundImage = Screen('GetImage', measureWindow);
-
-        % Draw the cue
-        DrawFormattedText(measureWindow, cueStrings{iCue}, ...
-            'center', 'center', white);
-
-        renderedImage = Screen('GetImage', measureWindow);
-
-        % Count pixels whose RGB value differs from the background
-        litPixelMask = any( ...
-            renderedImage(:, :, 1:3) ~= ...
-            backgroundImage(:, :, 1:3), ...
-            3);
-
-        actualPixelCounts(iCue) = nnz(litPixelMask);
-
-        fprintf(['Cue "%s": text size = %d, ' ...
-            'illuminated glyph pixels = %d\n'], ...
-            cueStrings{iCue}, ...
-            numberTextSizes(iCue), ...
-            actualPixelCounts(iCue));
-    end
-
-    Screen('Close', measureWindow);
 
 end
 
-%{
-% Red filled inner circle, blue filled outer, with 20-width green strokes
-drawFixation(window, cx, cy, [200; 250], [255, 0, 0; 0, 0, 255], 20, [0, 255, 0]);
-Screen('Flip', window);
-WaitSecs(1);
-KbWait(devNum);
+%% Generate nonvariable auditory stimulus samples
 
-% Red filled inner circle, blue filled outer, with 5-width gray strokes
-drawFixation(window, cx, cy, [2*fixSize; 3*fixSize], [255, 0, 0; 0, 0, 255], 10, white*[.4, .4, .4]);
-Screen('Flip', window);
-WaitSecs(1);
-KbWait(devNum);
+% Sweep time vector and onset/offset ramp duration.
+t = 0:1/p.Fs:p.sweepDur - 1/p.Fs;
+rampDurSamples = length(0:1/p.Fs:p.rampDur - 1/p.Fs);
+% Silent interval between targets.
+SOASamples = zeros(2, length(0:1/p.Fs:p.SOADur - 1/p.Fs));
 
-% test jw_drawFixation
-jw_drawFixation(window, cx, cy, 3, [3*fixSize; 2*fixSize; 1*fixSize], [255, 0, 0; 0, 0, 255; 0, 255, 0], 10, white*[.4, .4, .4]);
-Screen('Flip', window);
-WaitSecs(1);
-KbWait(devNum);
+% Silent intervals before and after the targets.
+ISISamples = zeros(2, length(0:1/p.Fs:p.ISIDur - 1/p.Fs));
+ISIOffsetSamples = zeros(2, length(0:1/p.Fs:p.ISIOffsetDur - 1/p.Fs));
 
-% test jw_drawFixation, smaller and tighter ring
-jw_drawFixation(window, cx, cy, 3, [2.5*fixSize; 1.75*fixSize; 1*fixSize], [255, 0, 0; 0, 0, 255; 0, 255, 0], 10, white*[.4, .4, .4]);
-Screen('Flip', window);
-WaitSecs(1);
-KbWait(devNum);
-
-% test jw_drawFixation, fixation
-jw_drawFixation(window, cx, cy, 3, [2.5*fixSize; 1.75*fixSize; 1*fixSize], [graylight; graylight; graylight], 10, white*[.4, .4, .4]);
-Screen('Flip', window);
-WaitSecs(1);
-KbWait(devNum);
-
-% test jw_drawFixation, neutral cue
-jw_drawFixation(window, cx, cy, 3, [2.5*fixSize; 1.75*fixSize; 1*fixSize], [graydark; graydark; graydark], 10, white*[.4, .4, .4]);
-Screen('Flip', window);
-WaitSecs(1);
-KbWait(devNum);
-
-% test jw_drawFixation, T1
-jw_drawFixation(window, cx, cy, 3, [2.5*fixSize; 1.75*fixSize; 1*fixSize], [graylight; graydark; graydark], 10, white*[.4, .4, .4]);
-Screen('Flip', window);
-WaitSecs(1);
-KbWait(devNum);
-
-% test jw_drawFixation, T2
-jw_drawFixation(window, cx, cy, 3, [2.5*fixSize; 1.75*fixSize; 1*fixSize], [graydark; graylight; graydark], 10, white*[.4, .4, .4]);
-Screen('Flip', window);
-WaitSecs(1);
-KbWait(devNum);
-%}
-% create the original white fixation, with jw_drawFixation
-
-%% Generate the nonvariable sound samples for the stimulus (ITI, SOA)
-% Parameters
-% p.sweepDur = 0.030; % duration of each sweep, seconds
-t = 0:1/p.Fs:p.sweepDur - 1/p.Fs; % time vector
-% p.rampDur = 0.005; % duration of onset/offset ramps 
-rampDurSamples = 0:1/p.Fs:p.rampDur - 1/p.Fs;
-rampDurSamples = length(rampDurSamples); % number of samples for onset/offset ramps
-% p.SOADur = 0.250; % duration of SOA, seconds
-	SOASamples = 0:1/p.Fs:p.SOADur - 1/p.Fs;
-SOASamples(:) = 0; % Create a silent vector for SOA
-SOASamples(2,:) = 0;
-% p.rms1Lev = 100; % Norm. value for RMS of 1, arbitrary
-% tLev = 60; % Target level, "dB SPL", arbitrary
-% tLev = 90
-% tScale = 10.^((p.tLev-p.rms1Lev)./20); % Scale factor for target level setting
-% method = 'linear'; % sweep type, linear so duration of sweep before and after CF is equivalent
-% method = 'logarithmic';
-phi = unifrnd(0,2*pi); % starting phase of swept tone, random
-
-%ISI Onset and Offset Samples
-% ISIDur = 1.00;
-ISISamples = 0:1/p.Fs:p.ISIDur - 1/p.Fs;
-ISISamples(1:2,:) = 0;
-% ISIOffsetDur = 0.200;
-ISIOffsetSamples = 0:1/p.Fs:p.ISIOffsetDur - 1/p.Fs;
-ISIOffsetSamples(1:2,:) = 0;
+% Random starting phase, shared across sweeps within the run.
+phi = unifrnd(0,2*pi);
 
 %% Generate the click noise (from jw_soundClick)
-% "The Fourier transform of a square wave pulse is sin(x)/x"
-% Source: https://www.mathworks.com/matlabcentral/answers/1612350-how-to-program-a-click-stimulus?s_tid=prof_contriblnk
-% smallest it can  be on Linux and Sennheiser is 0.04644
-tclick = linspace(0, p.clickDur*p.Fs, p.clickDur*p.Fs)/p.Fs;     % generate time vector (s)
-xValue = 2*pi*(tclick-p.clickRampDur)*p.clickFreq;               % x value based on the Fourier transform of a square wave, sin(x)/x
-s = sin(xValue)./(xValue);                              % generate the click
+tclick = linspace(0, p.clickDur*p.Fs, p.clickDur*p.Fs)/p.Fs;
+xValue = 2*pi*(tclick-p.clickRampDur)*p.clickFreq;
+s = sin(xValue)./(xValue);
 
-clickRampDurSamples = 0:1/p.Fs:p.clickRampDur - 1/p.Fs;
-clickRampDurSamples = length(clickRampDurSamples); % number of samples for onset/offset ramps
-s = CosineSquaredRamp(s,clickRampDurSamples);
-s = s-mean(s); % Next three lines are setting the overall level
+% Apply onset and offset ramps.
+clickRampDurSamples = length(0:1/p.Fs:p.clickRampDur - 1/p.Fs);
+s = CosineSquaredRamp(s, clickRampDurSamples);
+
+% Normalize and scale the click amplitude.
+s = s-mean(s);
 s = s./rms(s);
 s = s.*p.tScale;
-s = repmat(s,[2,1,1]);
 
-clickOffsetDur = round( ...
-    (0.200 - p.clickDur) * p.Fs);
+% Present the click binaurally.
+s = repmat(s, [2,1,1]);
 
-%% 
-%% Loops
+% Silent interval following the click.
+clickOffsetDur = round((0.200 - p.clickDur)*p.Fs);
+
+%% Trial-loop initialization
 
 nTrialsOriginal = nTrials;
 iTrial = 1;
@@ -893,9 +703,10 @@ halfwayBreakShown = false;
 driftCorrectedByTrial = false(1,nTrials);
 
 % Show "Fixation break!" at the beginning of the presentation
-% immediately following an aborted presentation
+% immediately following an aborted presentation.
 showFixationBreakWarning = false;
 
+%% Trial loop
 while iTrial <= nTrials
 if ~halfwayBreakShown && iTrial == halfBoundary + 1
     praise = jw_highpraise;
@@ -918,6 +729,10 @@ if ~halfwayBreakShown && iTrial == halfBoundary + 1
     KbPressWait;
     halfwayBreakShown = true;
 end
+
+%% Select conditions for the current trial
+trialIdx = trialOrder(iTrial);
+
 if p.staircasing == 0 || p.staircasing == 6 || p.staircasing == 7
     %pick trial index
     trialIdx = trialOrder(iTrial);
@@ -943,8 +758,8 @@ if p.staircasing == 0 || p.staircasing == 6 || p.staircasing == 7
     else % if using cueValidities 1 (valid), then cue (1 or 2) respective to responseCue
         attendCue = responseCue;
     end
-    %% note to self... can I make the above a lookup table? if so, would it make it more difficult to modify in the future (e.g. having to edit a 2x5 matrix rather than 3 numbers)?
 end
+
 if p.staircasing == 1
 
     if currentStaircase == 1
@@ -1054,8 +869,6 @@ else
     error('Unexpected responseCue value: %d', responseCue)
 end
 
-%% note to self... can I make the above a lookup table? if so, would it make it more difficult to modify in the future (e.g. having to edit a 2x5 matrix rather than 3 numbers)?
-
 %% Generate T1 and T2
     % Generate T1 and T2 
 if p.staircasing ~= 2 && p.staircasing ~= 8
@@ -1117,26 +930,30 @@ if p.staircasing == 2 || p.staircasing == 8
     end
 end
 
+%% Assemble auditory stimulus
 earDist = p.earDist;
+
 if p.distractor
     ISISamplesDist = jw_addDistractors(ISISamples, earDist);
     SOASamplesDist = jw_addDistractors(SOASamples, earDist);
     ISIOffsetSamplesDist = jw_addDistractors(ISIOffsetSamples, earDist);
-    trialStim = horzcat(ISISamplesDist(:,:),Targets(:,:,1),SOASamplesDist(:,:),Targets(:,:,2),ISIOffsetSamplesDist(:,:));
+
+    trialStim = horzcat(ISISamplesDist(:,:), ...
+        Targets(:,:,1), SOASamplesDist(:,:), ...
+        Targets(:,:,2), ISIOffsetSamplesDist(:,:));
 else
-    trialStim = horzcat(ISISamples(:,:),Targets(:,:,1),SOASamples(:,:),Targets(:,:,2),ISIOffsetSamples(:,:));
+    trialStim = horzcat(ISISamples(:,:), ...
+        Targets(:,:,1), SOASamples(:,:), ...
+        Targets(:,:,2), ISIOffsetSamples(:,:));
 end
 
+% Add auditory clicks before and after the target sequence.
+trialStim = horzcat(s(:,:), zeros(2,clickOffsetDur), ...
+    trialStim(:,:), s(:,:), zeros(2,clickOffsetDur));
 
-  %  trialStim = horzcat(ISISamples(:,:),Targets(:,:,1),SOASamples(:,:),Targets(:,:,2),ISIOffsetSamples(:,:));
-    %trialStim = trialStim(1,:);
-    %% Address this
-    %trialStim = horzcat(s(:,:),zeros(1,clickOffsetDur),trialStim(:,:),s(:,:),zeros(1,clickOffsetDur));
-    trialStim = horzcat(s(:,:),zeros(2,clickOffsetDur),trialStim(:,:),s(:,:),zeros(2,clickOffsetDur));
-    %trialStim = repmat(trialStim,[2,1,1]);
-    %trialStim = trialStim.';
-    %% 
-    PsychPortAudio('FillBuffer', pahandle, trialStim);
+% Load the complete auditory stimulus into the audio buffer.
+PsychPortAudio('FillBuffer', pahandle, trialStim);
+
 %% Draw fixation and wait until EyeLink is ready
 jw_drawFixation(window, cx, cy, 3, ...
     sizeFixation, colorFixation, sizeLength);
@@ -1204,83 +1021,105 @@ end
 stopThisTrial = 0;
 fixation = 1;
 
-% One flip controls onset for either cue type
+%% Present attention precue and start audio playback
+
 timeCueOnset = Screen('Flip', window, ...
     timeFix + p.preCueFixDur - slack);
-    if p.eyetracking
-        Eyelink('Message', ...
-            'EVENT_PRECUE_ONSET FORMAT %s CUE %d', ...
-            upper(p.ringOrNum), attendCue);
-    end
-    %%%% sound(s, p.Fs); % sound the click!
-    %sound(trialStim, p.Fs);
-    %% Put this above, right after timeFix, with timeCueOnset dependent on timeTrial + 200 ms or 500 ms, <1 s
-    %and/or play a dummy sound before the very first click
-    %maybe when PTB is ready, make a nice boop and flips dummy screen
-    timeTrial = PsychPortAudio('Start', pahandle, [], [], 1);
 
-    if p.eyetracking
-        % Marks the initial click/audio-buffer onset, not T1 onset
-        Eyelink('Message', 'EVENT_AUDIO_START');
-    end
-    %% What about adding blank buffers? Think abt this more
+if p.eyetracking
+    Eyelink('Message', ...
+        'EVENT_PRECUE_ONSET FORMAT %s CUE %d', ...
+        upper(p.ringOrNum), attendCue);
+end
 
-    jw_drawFixation(window, cx, cy, 3, sizeFixation, colorFixation, sizeLength);
-    if p.eyetracking
-        while GetSecs < timeCueOnset + 0.200 - flipInterval && ~stopThisTrial
-            WaitSecs(0.01);
-            fixation = rd_eyeLink('fixcheck', window, {cx, cy, eyetrackSize});
-            if ~fixation
-                stopThisTrial = 1;
-            end
-        end
-    end
-    timeCueOffset = Screen('Flip', window, timeCueOnset + 0.200 - slack);
-    if p.eyetracking
-        Eyelink('Message', 'EVENT_PRECUE_OFFSET');
-    end
-    
-    if p.eyetracking
-        fixation = rd_eyeLink('fixcheck', window, {cx, cy, eyetrackSize});
+timeTrial = PsychPortAudio('Start', pahandle, [], [], 1);
+
+if p.eyetracking
+    % Marks the initial click/audio-buffer onset, not T1 onset.
+    Eyelink('Message', 'EVENT_AUDIO_START');
+end
+
+%% Attention precue offset
+jw_drawFixation(window, cx, cy, 3, ...
+    sizeFixation, colorFixation, sizeLength);
+
+if p.eyetracking
+    while GetSecs < timeCueOnset + p.precueDur - flipInterval && ~stopThisTrial
+        WaitSecs(0.01);
+        fixation = rd_eyeLink('fixcheck', window, ...
+            {cx, cy, eyetrackSize});
+
         if ~fixation
             stopThisTrial = 1;
         end
     end
-    %do the trial
-    %% translating the kahuna step by step
-    
-    %trialStim = horzcat(Targets(:,:,1),SOASamples(:,:),Targets(:,:,2),ISIOffsetSamples(:,:));
-    %trialStim = trialStim(:)*[1 1];
-    %timeStim = GetSecs; % just for testing rt save data
-    %timeStim = sound(trialStim, p.Fs); % how to fix this?
-    %%%%sound(trialStim, p.Fs);
-%% 20230919 visual targetBlips
+end
+
+timeCueOffset = Screen('Flip', window, ...
+    timeCueOnset + p.precueDur - slack);
+
+if p.eyetracking
+    Eyelink('Message', 'EVENT_PRECUE_OFFSET');
+end
+
+if p.eyetracking
+    fixation = rd_eyeLink('fixcheck', window, ...
+        {cx, cy, eyetrackSize});
+
+    if ~fixation
+        stopThisTrial = 1;
+    end
+end
+
+%% Target presentation and fixation monitoring
 if p.targetBlips
-    %colorTargetBlips = [graydark; graydark; graylight*0.7];
     colorTargetBlips = [graydark; graydark; graydark];
+
     if p.graydarkFixation
         colorTargetBlips(3,:) = graylight;
     end
-    jw_drawFixation(window, cx, cy, 3, sizeFixation, colorTargetBlips, sizeLength);
-    timeT1Onset = Screen('Flip', window, timeCueOffset + p.ISIDur - slack);
-    jw_drawFixation(window, cx, cy, 3, sizeFixation, colorFixation, sizeLength);
-    timeT1Offset = Screen('Flip', window, timeT1Onset + p.sweepDur - slack);
-    jw_drawFixation(window, cx, cy, 3, sizeFixation, colorTargetBlips, sizeLength);
-    timeT2Onset = Screen('Flip', window, timeT1Offset + p.SOADur - slack);
-    jw_drawFixation(window, cx, cy, 3, sizeFixation, colorFixation, sizeLength);
-    timeT2Offset = Screen('Flip', window, timeT2Onset + p.sweepDur - slack);
+
+    jw_drawFixation(window, cx, cy, 3, ...
+        sizeFixation, colorTargetBlips, sizeLength);
+    timeT1Onset = Screen('Flip', window, ...
+        timeCueOffset + p.ISIDur - slack);
+
+    jw_drawFixation(window, cx, cy, 3, ...
+        sizeFixation, colorFixation, sizeLength);
+    timeT1Offset = Screen('Flip', window, ...
+        timeT1Onset + p.sweepDur - slack);
+
+    jw_drawFixation(window, cx, cy, 3, ...
+        sizeFixation, colorTargetBlips, sizeLength);
+    timeT2Onset = Screen('Flip', window, ...
+        timeT1Offset + p.SOADur - slack);
+
+    jw_drawFixation(window, cx, cy, 3, ...
+        sizeFixation, colorFixation, sizeLength);
+    timeT2Offset = Screen('Flip', window, ...
+        timeT2Onset + p.sweepDur - slack);
+
     WaitSecs(p.ISIOffsetDur);
-else
-    tEndFixCheck = GetSecs + p.ISIDur+p.sweepDur+p.SOADur+p.sweepDur+p.ISIOffsetDur;
+
+elseif p.eyetracking
+    % Monitor fixation throughout auditory stimulus presentation.
+    tEndFixCheck = GetSecs + p.ISIDur + p.sweepDur + ...
+        p.SOADur + p.sweepDur + p.ISIOffsetDur;
+
     while GetSecs < tEndFixCheck && ~stopThisTrial
         WaitSecs(0.01);
-        if p.eyetracking
-            fixation = rd_eyeLink('fixcheck', window, {cx, cy, eyetrackSize});
-            if ~fixation
-                stopThisTrial = 1;
-            end
+        fixation = rd_eyeLink('fixcheck', window, ...
+            {cx, cy, eyetrackSize});
+
+        if ~fixation
+            stopThisTrial = 1;
         end
     end
+
+else
+    % Preserve original timing when eye tracking is disabled.
+    WaitSecs(p.ISIDur + p.sweepDur + p.SOADur + ...
+        p.sweepDur + p.ISIOffsetDur);
 end
 
 %% collect response
@@ -1295,26 +1134,25 @@ end
 
 % Show the response cue only if fixation has remained valid so far
 if ~stopThisTrial
-%% Draw response cue into the back buffer
-if strcmp(p.ringOrNum, 'ring')
-    jw_drawFixation(window, cx, cy, 3, ...
-        sizeFixation, colorsResponse, sizeLength);
 
-elseif strcmp(p.ringOrNum, 'number')
-    jw_drawFixation(window, cx, cy, 3, ...
-        sizeFixation, colorFixation, sizeLength);
+    %% Draw response cue into the back buffer
+    if strcmp(p.ringOrNum, 'ring')
+        jw_drawFixation(window, cx, cy, 3, ...
+            sizeFixation, colorsResponse, sizeLength);
 
-    % responseCue is either 1 or 2
-    Screen('TextSize', window, numberTextSizes(responseCue));
+    elseif strcmp(p.ringOrNum, 'number')
+        jw_drawFixation(window, cx, cy, 3, ...
+            sizeFixation, colorFixation, sizeLength);
 
-    DrawFormattedText(window, textResponse, ...
-        'center', 'center', numberColor);
-end
+        % responseCue is either 1 or 2
+        Screen('TextSize', window, numberTextSizes(responseCue));
 
-% One flip controls onset for either cue type
-timeResponseOnset = Screen('Flip', window);
-    %jw_drawFixation(window, cx, cy, 3, sizeFixation, colorsResponse, sizeLength);
-    %timeResponseOnset = Screen('Flip', window);
+        DrawFormattedText(window, textResponse, ...
+            'center', 'center', numberColor);
+    end
+
+    % One flip controls onset for either cue type
+    timeResponseOnset = Screen('Flip', window);
 
     if p.eyetracking
         Eyelink('Message', ...
@@ -1338,8 +1176,8 @@ timeResponseOnset = Screen('Flip', window);
 
     % Require fixation throughout the 200-ms response cue
     if p.eyetracking
-        while GetSecs < timeResponseOnset + 0.200 - flipInterval && ...
-                ~stopThisTrial
+        while GetSecs < timeResponseOnset + p.responseCueDur - flipInterval && ...
+            ~stopThisTrial
             WaitSecs(0.01);
 
             fixation = rd_eyeLink('fixcheck', window, ...
@@ -1353,7 +1191,7 @@ timeResponseOnset = Screen('Flip', window);
 
     % Response-cue offset: fixation enforcement ends here
     timeDelayOnset = Screen('Flip', window, ...
-        timeResponseOnset + 0.200 - slack);
+        timeResponseOnset + p.responseCueDur - slack);
 
     if p.eyetracking && ~stopThisTrial
         fixation = rd_eyeLink('fixcheck', window, ...
@@ -1396,17 +1234,6 @@ if stopThisTrial
     trialResults(iTrial,abortedTrialIdx) = 1;
     trialResults(iTrial,originalTrialIdx) = originalTrialOrder(iTrial);
 
-        %{
-    trialOrder(end+1) = trialOrder(iTrial);
-    originalTrialOrder(end+1) = originalTrialOrder(iTrial);
-    
-    trialResults(end+1,:) = NaN(1,size(trialResults,2));
-    trialResults(end,1:size(trials,2)) = trials(trialOrder(end),:);
-    trialResults(end,abortedTrialIdx) = 0;
-    trialResults(end,originalTrialIdx) = originalTrialOrder(end);
-    
-    nTrials = nTrials + 1;
-        %}
     % Construct the retry presentation
     retryTrialOrder = trialOrder(iTrial);
     retryOriginalTrial = originalTrialOrder(iTrial);
@@ -1462,74 +1289,111 @@ if stopThisTrial
     continue
 end
 
-% Prepare the fixation shown once responses become allowed
+%% Response availability
+
+% Prepare the fixation shown once responses become allowed.
 if strcmp(p.grayWhen, 'response')
     colorResponseAllowed = colorDimFixation;
 else
     colorResponseAllowed = colorFixation;
 end
 
-% No fixation requirement after response-cue offset
-jw_drawFixation(window, cx, cy, 3, ...
-    sizeFixation, colorResponseAllowed, sizeLength);
+% No fixation requirement after response-cue offset.
+if p.responseDelayDur > p.responseCueDur
 
-timeResponseAllowed = Screen('Flip', window, ...
-    timeDelayOnset + p.responseDelayDur - 0.200 - slack);
+    jw_drawFixation(window, cx, cy, 3, ...
+        sizeFixation, colorResponseAllowed, sizeLength);
+
+    timeResponseAllowed = Screen('Flip', window, ...
+        timeDelayOnset + p.responseDelayDur - p.responseCueDur - slack);
+
+else
+    % Responses are allowed immediately after response-cue offset.
+    timeResponseAllowed = timeDelayOnset;
+end
+
 if p.eyetracking
     Eyelink('Message', 'EVENT_RESPONSE_ALLOWED');
 end
-KbReleaseWait(devNum);
 
-allowedKeys = p.allowedResponseKeys;
+%% Collect keyboard response
+if p.collectConfidence
 
-validResponse = 0;
-while ~validResponse
+    KbReleaseWait(devNum);
+
+    allowedKeys = p.allowedResponseKeys;
+
+    validResponse = 0;
+    while ~validResponse
+        [secs, keyCode] = KbWait(devNum);
+        responseKey = find(keyCode);
+
+        if numel(responseKey) == 1 && ismember(responseKey, allowedKeys)
+            validResponse = 1;
+        else
+            KbReleaseWait(devNum);
+        end
+    end
+
+else
+    % Preserve original E1/E2 response collection.
     [secs, keyCode] = KbWait(devNum);
     responseKey = find(keyCode);
-
-    if numel(responseKey) == 1 && ismember(responseKey, allowedKeys)
-        validResponse = 1;
-    else
-        KbReleaseWait(devNum); % ignore invalid/multiple keys and wait again
-    end
 end
 
 rt = secs - timeTrial;
 rtResponseCue = secs - timeResponseOnset;
 rtResponseAllowed = secs - timeResponseAllowed;
 
-    %% Response and store
-%trialsHeaders = {'RT','ResponseKey'};
-%trialIdx = 1;
-%trials(trialIdx, 1) = rt;
-%trials(trialIdx, 2) = responseKey;
+%% Interpret response direction and confidence
 
 % responseDir:
 % 1 = up
 % 2 = down
+% 3 = invalid response
 %
 % confidenceLevel:
 % 1 = high
 % 0 = low
+% NaN = confidence not collected
 
-if ismember(responseKey, [p.keyOne p.keyTwo])
-    responseDir = 1; % up
+if p.collectConfidence
 
-elseif ismember(responseKey, [p.keyNine p.keyZero])
-    responseDir = 2; % down
+    % Experiment 3: four-key response mapping.
+    if ismember(responseKey, [p.keyOne p.keyTwo])
+        responseDir = 1; % Up
+
+    elseif ismember(responseKey, [p.keyNine p.keyZero])
+        responseDir = 2; % Down
+
+    else
+        error('Unexpected accepted response key: %d', responseKey)
+    end
+
+    % Determine confidence level.
+    if ismember(responseKey, [p.keyOne p.keyZero])
+        confidenceLevel = 1;
+        confidenceText = 'HIGH';
+    else
+        confidenceLevel = 0;
+        confidenceText = 'LOW';
+    end
 
 else
-    % This should be impossible because response collection only
-    % accepts p.allowedResponseKeys
-    error('Unexpected accepted response key: %d', responseKey)
-end
 
-if ismember(responseKey, [p.keyOne p.keyZero])
-    confidenceLevel = 1;
-    confidenceText = 'HIGH';
-else
-    confidenceLevel = 0;
-    confidenceText = 'LOW';
+    % Experiments 1 and 2: two-key response mapping.
+    if isequal(responseKey, p.keyOne)
+        responseDir = 1; % Up
+
+    elseif isequal(responseKey, p.keyTwo)
+        responseDir = 2; % Down
+
+    else
+        responseDir = 3; % Invalid response
+    end
+
+    confidenceLevel = NaN;
+    confidenceText = 'NA';
 end
 
 if responseCue == 1
@@ -1540,12 +1404,9 @@ end
 
 if responseDir == responseDirCorrect
    colorFeedback = [0,1,0]*white;
-   %correct = 'correct'
    correct = 1;
 else
    colorFeedback = [1,0,0]*white; 
-   %correct = 'incorrect' % need to account for failure to answer as
-   %well!
    correct = 0;
 end
 
@@ -1556,12 +1417,9 @@ if p.eyetracking
         iTrial, responseKey, responseDir, ...
         confidenceText, correct);
 end
-%colorsFeedback = [colorsResponse(1,:); colorsResponse(2,:); colorFeedback];
 colorsFeedback = [graydark; graydark; colorFeedback];
 
 % Store trial info
-%trials(iTrial,iti2Idx) = iti; % the actual ITI, including extra delay
-%ITI code from cupcake, not sure if i need this just yet
 trialResults(iTrial,attendCueIdx) = attendCue;
 % If people press 2 keys, we would still want a record of that
 % cell array to save all responseKey
@@ -1647,6 +1505,7 @@ end
 expt.sessionTime = sessionTime;
 expt.sessionTimeString = datestr(sessionTime, 'yyyymmdd_HHMMSS');
 
+expt.experiment = p.experiment;
 expt.expType = expType;
 expt.expName = expName;
 
@@ -1674,10 +1533,6 @@ if p.eyetracking
 end
 
 %% Store expt info
-% expt.subjectID = subjectID;
-% expt.run = run;
-% expt.p = p;
-% expt.timing = timing;
 expt.subjectID = subjectID;
 expt.run = run;
 expt.p = p;
@@ -1692,18 +1547,17 @@ if p.staircasing == 1
     expt.stairs = p.stairs;
 end
 %% Print accuracy
-completedTrials = trialResults(:,abortedTrialIdx)==0 & ~isnan(trialResults(:,correctIdx));
+completedTrials = trialResults(:,abortedTrialIdx)==0 & ...
+    ~isnan(trialResults(:,correctIdx));
+
 correctProportion = mean(trialResults(completedTrials,correctIdx));
 correctPercent = correctProportion*100;
+
 expt.correctProportion = correctProportion;
 expt.correctPercent = correctPercent;
 
 % Save what kind of run this was
 expt.whichExperiment = p.staircasing;
-
-% expt.trialsPresented = trialsPresented;
-% expt.staircase = staircase;
-% expt.whenSaved = datestr(now);
 
 expt.originalTrialOrder = originalTrialOrder;
 expt.driftCorrectedByTrial = driftCorrectedByTrial;
